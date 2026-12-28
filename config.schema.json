@@ -8,7 +8,6 @@
       "name": {
         "title": "Name",
         "type": "string",
-        "required": true,
         "default": "Hubspace"
       },
       "username": {
@@ -23,14 +22,18 @@
         "type": "string",
         "required": true,
         "description": "Your Hubspace password",
-        "placeholder": "Password"
+        "placeholder": "Password",
+        "x-schema-form": {
+          "type": "password"
+        }
       },
-      "loginBuffer": {
-        "title": "Login Buffer Time",
+      "pollInterval": {
+        "title": "Update interval",
         "type": "integer",
-        "required": true,
-        "description": "Buffer time before token expiration (in seconds). Default is 300 seconds.",
-        "default": 300
+        "description": "How often to check for changes made outside HomeKit, in seconds.",
+        "default": 60,
+        "minimum": 15,
+        "maximum": 600
       }
     }
   }
