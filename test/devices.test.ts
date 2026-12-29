@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Capability, mapDevices, type MetaDevice } from '../src/devices.ts';
+import { DOOR } from './fake-cloud.ts';
 import { decodeUint16, encodeByte, encodeUint16, hueSaturationToRgb, rgbToHueSaturation } from '../src/encoding.ts';
 
 const uuid = (seed: string) => `uuid(${seed})`;
@@ -38,6 +39,19 @@ test('combines the capabilities of a light in one accessory', () => {
     assert.deepEqual(devices[0].model, ['A', 'B']);
     assert.deepEqual(devices[0].functions.map(fn => [fn.characteristic, fn.attributeId]), [
         [Capability.Power, '2'], [Capability.Brightness, '1'], [Capability.ColorTemperature, '3']
+    ]);
+});
+
+test('keeps a door one accessory with its old ID and fills in placeholder details', () => {
+    const { devices } = mapDevices([DOOR], uuid, 'window-covering');
+
+    assert.equal(devices.length, 1);
+    assert.equal(devices[0].uuid, `uuid(${DOOR.id})`);
+    assert.equal(devices[0].type, 'window-covering');
+    assert.equal(devices[0].manufacturer, 'Feather River');
+    assert.deepEqual(devices[0].model, ['Smart Glass Door']);
+    assert.deepEqual(devices[0].functions.map(fn => [fn.characteristic, fn.attributeId]), [
+        [Capability.Power, '2'], [Capability.Battery, '65079']
     ]);
 });
 

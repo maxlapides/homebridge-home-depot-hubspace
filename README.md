@@ -20,6 +20,7 @@ Requires Homebridge 1.8 or later (including 2.x) and Node.js 22, 24 or 26.
 | --- | --- |
 | `username`, `password` | Your Hubspace login. |
 | `pollInterval` | Seconds between checks for changes made outside HomeKit. Default 60, minimum 15. |
+| `privacyGlass` | What Feather River doors with privacy glass appear as: `switch` (default) or `shade`. |
 
 The plugin logs in with your password once and then renews that session, because Hubspace sends an email for every new login. The session is stored in `hubspace-session.json` in the Homebridge storage folder. Accounts with two-factor authentication are not supported.
 
@@ -42,7 +43,9 @@ Not all features for all products are implemented. Please see the functions belo
 | [Defiant Smart Plug](https://www.homedepot.com/p/Defiant-15-Amp-120-Volt-Smart-Wi-Fi-Bluetooth-Plug-with-1-Outlet-Powered-by-Hubspace-HPPA11AWB/315636834) | <ul><li>Power on/off</li></ul> |
 | [Commercial Electric Single Pole Switch](https://www.homedepot.com/p/Commercial-Electric-15-Amp-Single-Pole-White-Smart-Light-Switch-with-Wi-Fi-and-Bluetooth-Technology-Powered-by-Hubspace-1-Pack-HPSA11CWB/320313682) | <ul><li>Power on/off</li></ul> |
 
-Feather River doors with switchable privacy glass appear as a switch. Landscape transformers and color temperature are implemented but have not been tested on real devices by the maintainer.
+Feather River doors with switchable privacy glass appear as a switch that is on while the glass is clear, together with their battery level. With `privacyGlass` set to `shade` they appear as a window shade instead, which is open while the glass is clear. HomeKit treats that as a new control, so the door has to be added to its scenes and automations again after changing the setting.
+
+Landscape transformers and color temperature are implemented but have not been tested on real devices by the maintainer.
 
 # Development
 `npm test` runs the plugin against a simulated cloud, including outages. `npm run lint` and `npm run typecheck` check the code, and `npm run build` compiles it.

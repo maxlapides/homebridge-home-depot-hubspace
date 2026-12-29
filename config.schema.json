@@ -34,6 +34,16 @@
         "default": 60,
         "minimum": 15,
         "maximum": 600
+      },
+      "privacyGlass": {
+        "title": "Show privacy glass doors as",
+        "type": "string",
+        "description": "A shade is open while the glass is clear and closed while it is frosted. Changing this removes the door from existing scenes and automations.",
+        "default": "switch",
+        "oneOf": [
+          { "title": "Switch", "enum": ["switch"] },
+          { "title": "Window shade", "enum": ["shade"] }
+        ]
       }
     }
   }

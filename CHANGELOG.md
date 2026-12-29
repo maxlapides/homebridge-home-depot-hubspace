@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Battery level and low battery warning for doors with privacy glass.
+- The `privacyGlass` setting, which can show these doors as a window shade instead of a switch.
+
+### Changed
+- Doors with privacy glass show a manufacturer and model instead of "TBD".
+
 ## 3.0.0
 
 The connection handling is rewritten so that the plugin recovers from every outage without a restart. Accessories, rooms and automations are kept when upgrading from 2.x.

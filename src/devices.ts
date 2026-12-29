@@ -33,11 +33,12 @@ export const Capability = {
     FanSpeed: 2,
     Brightness: 3,
     ColorRgb: 4,
-    ColorTemperature: 5
+    ColorTemperature: 5,
+    Battery: 6
 } as const;
 export type Capability = typeof Capability[keyof typeof Capability];
 
-export type DeviceType = 'light' | 'fan' | 'power-outlet' | 'switch';
+export type DeviceType = 'light' | 'fan' | 'power-outlet' | 'switch' | 'window-covering';
 
 export interface DeviceFunction {
     characteristic: Capability;
@@ -63,9 +64,14 @@ interface DeviceClass {
     type: DeviceType;
     /** Function classes in the order used to split a device into accessories. The order affects accessory IDs. */
     functions: Record<string, Capability>;
+    /** Shown when Hubspace has no manufacturer or model for the device. */
+    fallback?: { manufacturer: string; model: string };
 }
 
 const TRANSFORMER = 'landscape-transformer';
+const GLASS_DOOR = 'glass-door';
+/** What Hubspace lists as the manufacturer or model when nobody filled it in. */
+const PLACEHOLDER = 'TBD';
 
 const DEVICE_CLASSES: Partial<Record<string, DeviceClass>> = {
     'fan': { type: 'fan', functions: { 'power': Capability.Power, 'fan-speed': Capability.FanSpeed } },
@@ -81,7 +87,11 @@ const DEVICE_CLASSES: Partial<Record<string, DeviceClass>> = {
     'power-outlet': { type: 'power-outlet', functions: { 'power': Capability.Power, 'toggle': Capability.Power } },
     'switch': { type: 'switch', functions: { 'power': Capability.Power } },
     // Feather River doors with switchable privacy glass.
-    'glass-door': { type: 'switch', functions: { 'power': Capability.Power } },
+    [GLASS_DOOR]: {
+        type: 'switch',
+        functions: { 'power': Capability.Power, 'battery-level': Capability.Battery },
+        fallback: { manufacturer: 'Feather River Doors', model: 'Smart Glass Door' }
+    },
     [TRANSFORMER]: { type: 'switch', functions: { 'toggle': Capability.Power } }
 };
 
@@ -93,8 +103,15 @@ export interface DiscoveryResult {
     complete: boolean;
 }
 
-/** Turns the cloud's device list into HomeKit accessories. */
-export function mapDevices(metaDevices: MetaDevice[], generateUuid: (seed: string) => string): DiscoveryResult {
+/**
+ * Turns the cloud's device list into HomeKit accessories.
+ * @param glassDoorType What doors with privacy glass appear as
+ */
+export function mapDevices(
+    metaDevices: MetaDevice[],
+    generateUuid: (seed: string) => string,
+    glassDoorType: DeviceType = 'switch'
+): DiscoveryResult {
     const result: DiscoveryResult = { devices: [], unsupported: [], complete: true };
     const byId = new Map(metaDevices.map(device => [device.id, device]));
     // Zones are also listed separately, but they are controlled through their transformer.
@@ -111,7 +128,8 @@ export function mapDevices(metaDevices: MetaDevice[], generateUuid: (seed: strin
             continue;
         }
 
-        const definition = DEVICE_CLASSES[deviceClass];
+        const known = DEVICE_CLASSES[deviceClass];
+        const definition = known && deviceClass === GLASS_DOOR ? { ...known, type: glassDoorType } : known;
 
         if (!definition) {
             result.unsupported.push(`${metaDevice.friendlyName ?? metaDevice.id} (${deviceClass})`);
@@ -144,6 +162,10 @@ function splitDevice(
     const devices: Device[] = [];
     const baseName = metaDevice.friendlyName || 'Hubspace device';
     const { manufacturerName, model } = metaDevice.description?.device ?? {};
+    const { fallback } = definition;
+    const isMissing = (text: string | undefined) => !text || text === PLACEHOLDER;
+    const manufacturer = fallback && isMissing(manufacturerName) ? fallback.manufacturer : manufacturerName;
+    const modelList = fallback && isMissing(model) ? fallback.model : model ?? '';
     let uuid = metaDevice.id;
 
     for (const fn of findFunctions(metaDevice.description?.functions ?? [], definition)) {
@@ -164,8 +186,8 @@ function splitDevice(
             deviceId,
             name: zoneNames[zone - 1] || baseName + suffix,
             type: definition.type,
-            manufacturer: manufacturerName,
-            model: (model ?? '').split(',').map(m => m.trim()).filter(Boolean),
+            manufacturer,
+            model: modelList.split(',').map(m => m.trim()).filter(Boolean),
             functions: [fn]
         });
     }

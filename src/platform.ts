@@ -6,7 +6,7 @@ import { HubspaceAuth } from './auth.ts';
 import { HubspaceClient } from './client.ts';
 import { parseConfig } from './config.ts';
 import { DeviceStore } from './device-store.ts';
-import { isDevice, mapDevices, type Device } from './devices.ts';
+import { isDevice, mapDevices, type Device, type DeviceType } from './devices.ts';
 import { AuthError, describeError } from './errors.ts';
 import { ENDPOINTS, PLATFORM_NAME, PLUGIN_NAME, TIMING } from './settings.ts';
 
@@ -32,6 +32,7 @@ export class HubspacePlatform implements DynamicPlatformPlugin {
     readonly #shutdown = new AbortController();
     readonly #reportedUnsupported = new Set<string>();
     readonly #pollIntervalMs: number = 0;
+    readonly #glassDoorType?: DeviceType;
     readonly #client?: HubspaceClient;
     readonly #store?: DeviceStore;
     #nextDiscoveryAt = 0;
@@ -57,6 +58,7 @@ export class HubspacePlatform implements DynamicPlatformPlugin {
         });
 
         this.#pollIntervalMs = config.pollIntervalMs;
+        this.#glassDoorType = config.glassDoorType;
         this.#client = new HubspaceClient(auth, ENDPOINTS);
         this.#store = new DeviceStore(this.#client, Math.max(3 * config.pollIntervalMs, 3 * 60_000));
 
@@ -151,7 +153,9 @@ export class HubspacePlatform implements DynamicPlatformPlugin {
     async #discover(): Promise<void> {
         if (!this.#client) return;
 
-        const { devices, unsupported, complete } = mapDevices(await this.#client.getMetaDevices(), this.#api.hap.uuid.generate);
+        const { devices, unsupported, complete } = mapDevices(
+            await this.#client.getMetaDevices(), this.#api.hap.uuid.generate, this.#glassDoorType
+        );
 
         for (const device of devices) this.#register(device);
 

@@ -10,12 +10,17 @@ import { TIMING } from './settings.ts';
 
 type CharacteristicType = WithUUID<new () => Characteristic>;
 
+/** Below this percentage the Hubspace app warns about the battery too. */
+const LOW_BATTERY = 20;
+
 interface Binding {
+    service: Service;
     characteristic: CharacteristicType;
     fn: DeviceFunction;
     /** Returns undefined when the attribute has no usable value. */
     decode: (attribute: AttributeValue) => CharacteristicValue | undefined;
-    write: (value: CharacteristicValue) => Promise<void>;
+    /** Missing when HomeKit can only read the characteristic. */
+    write?: (value: CharacteristicValue) => Promise<void>;
 }
 
 export interface AccessoryContext {
@@ -31,28 +36,39 @@ export class HubspaceAccessory {
     readonly #service: Service;
     readonly #bindings: Binding[] = [];
     readonly #unsubscribe: () => void;
+    /** Waits for the first level, because a battery that cannot be read could make the whole accessory unresponsive. */
+    #addBattery?: () => void;
     #color: { hue?: number; saturation?: number } = {};
     #colorWrite?: Promise<void>;
 
     constructor(context: AccessoryContext, accessory: PlatformAccessory, device: Device) {
         const { hap } = context.api;
-        const serviceType = {
+        const serviceTypes = {
             'light': hap.Service.Lightbulb,
             'fan': hap.Service.Fanv2,
             'power-outlet': hap.Service.Outlet,
-            'switch': hap.Service.Switch
-        }[device.type];
+            'switch': hap.Service.Switch,
+            'window-covering': hap.Service.WindowCovering
+        };
+        const serviceType = serviceTypes[device.type];
 
         this.#context = context;
         this.#device = device;
         this.#service = accessory.getService(serviceType) ?? accessory.addService(serviceType);
+
+        // The settings can change what a device appears as. HomeKit would show both services otherwise.
+        for (const other of Object.values(serviceTypes)) {
+            const leftover = other === serviceType ? undefined : accessory.getService(other);
+
+            if (leftover) accessory.removeService(leftover);
+        }
 
         accessory.getService(hap.Service.AccessoryInformation)
             ?.setCharacteristic(hap.Characteristic.Manufacturer, informationText(device.manufacturer))
             .setCharacteristic(hap.Characteristic.Model, informationText(device.model?.[0]))
             .setCharacteristic(hap.Characteristic.SerialNumber, informationText(device.deviceId));
 
-        this.#bindCapabilities();
+        this.#bindCapabilities(accessory);
         this.#unsubscribe = context.store.subscribe(device.deviceId, reachable => this.#publish(reachable));
     }
 
@@ -61,13 +77,14 @@ export class HubspaceAccessory {
         this.#unsubscribe();
     }
 
-    #bindCapabilities(): void {
+    #bindCapabilities(accessory: PlatformAccessory): void {
         const { Characteristic } = this.#context.api.hap;
 
         for (const fn of this.#device.functions) {
             switch (fn.characteristic) {
                 case Capability.Power:
-                    this.#bindPower(fn);
+                    if (this.#device.type === 'window-covering') this.#bindPosition(fn);
+                    else this.#bindPower(fn);
                     break;
                 case Capability.FanSpeed:
                     this.#service.getCharacteristic(Characteristic.RotationSpeed).setProps({ minValue: 0, maxValue: 100, minStep: 25 });
@@ -82,6 +99,16 @@ export class HubspaceAccessory {
                     break;
                 case Capability.ColorTemperature:
                     this.#bindColorTemperature(fn);
+                    break;
+                case Capability.Battery:
+                    this.#addBattery = () => {
+                        const attribute = this.#context.store.get(this.#device.deviceId, fn.attributeId);
+
+                        if (!attribute || decodePercentage(attribute) === undefined) return;
+
+                        this.#addBattery = undefined;
+                        this.#bindBattery(accessory, fn);
+                    };
                     break;
             }
         }
@@ -99,15 +126,51 @@ export class HubspaceAccessory {
         });
     }
 
+    /** Shows privacy glass as a shade: clear glass, which is powered, is open and frosted glass is closed. */
+    #bindPosition(fn: DeviceFunction): void {
+        const { CurrentPosition, PositionState, TargetPosition } = this.#context.api.hap.Characteristic;
+        const decode = ({ value }: AttributeValue) => value === '' ? undefined : value === '1' ? 100 : 0;
+
+        // The glass has no positions in between.
+        this.#service.getCharacteristic(TargetPosition).setProps({ minStep: 100 });
+        this.#service.updateCharacteristic(PositionState, PositionState.STOPPED);
+
+        this.#bind({ characteristic: CurrentPosition, fn, decode });
+        this.#bind({
+            characteristic: TargetPosition,
+            fn,
+            decode,
+            write: position => {
+                const clear = Number(position) >= 50;
+
+                return this.#write(fn, { value: clear ? '1' : '0', data: encodeBoolean(clear) });
+            }
+        });
+    }
+
+    #bindBattery(accessory: PlatformAccessory, fn: DeviceFunction): void {
+        const { Characteristic, Service } = this.#context.api.hap;
+        const service = accessory.getService(Service.Battery) ?? accessory.addService(Service.Battery);
+
+        this.#service.setPrimaryService();
+        this.#bind({ service, characteristic: Characteristic.BatteryLevel, fn, decode: decodePercentage });
+        this.#bind({
+            service,
+            characteristic: Characteristic.StatusLowBattery,
+            fn,
+            decode: attribute => {
+                const level = decodePercentage(attribute);
+
+                return level === undefined ? undefined : Number(level < LOW_BATTERY);
+            }
+        });
+    }
+
     #bindPercentage(characteristic: CharacteristicType, fn: DeviceFunction): void {
         this.#bind({
             characteristic,
             fn,
-            decode: ({ value }) => {
-                const number = Number.parseInt(value);
-
-                return number >= 0 ? Math.min(100, number) : undefined;
-            },
+            decode: decodePercentage,
             write: value => this.#write(fn, { value: String(Number(value)), data: encodeByte(Number(value)) })
         });
     }
@@ -170,11 +233,14 @@ export class HubspaceAccessory {
         });
     }
 
-    #bind(binding: Binding): void {
+    /** Binds to the main service of the accessory unless another one is given. */
+    #bind(options: Omit<Binding, 'service'> & { service?: Service }): void {
+        const binding: Binding = { service: this.#service, ...options };
+        const { write } = binding;
+        const characteristic = binding.service.getCharacteristic(binding.characteristic).onGet(() => this.#read(binding));
+
         this.#bindings.push(binding);
-        this.#service.getCharacteristic(binding.characteristic)
-            .onGet(() => this.#read(binding))
-            .onSet(value => binding.write(value));
+        if (write) characteristic.onSet(value => write(value));
     }
 
     async #read(binding: Binding): Promise<CharacteristicValue> {
@@ -211,10 +277,12 @@ export class HubspaceAccessory {
     }
 
     #publish(reachable: boolean): void {
+        this.#addBattery?.();
+
         for (const binding of this.#bindings) {
             const value = reachable ? this.#decode(binding) : undefined;
 
-            this.#service.getCharacteristic(binding.characteristic).updateValue(value ?? this.#notResponding());
+            binding.service.getCharacteristic(binding.characteristic).updateValue(value ?? this.#notResponding());
         }
     }
 
@@ -230,6 +298,12 @@ export class HubspaceAccessory {
 
         return new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
     }
+}
+
+function decodePercentage({ value }: AttributeValue): number | undefined {
+    const number = Number.parseInt(value);
+
+    return number >= 0 ? Math.min(100, number) : undefined;
 }
 
 /** HomeKit rejects accessories whose information fields are shorter than 2 or longer than 64 characters. */

@@ -14,7 +14,10 @@ export const DOOR: MetaDevice = {
     children: [],
     description: {
         device: { manufacturerName: 'Feather River', model: 'TBD', deviceClass: 'glass-door' },
-        functions: [{ functionClass: 'power', functionInstance: null, values: [{ name: 'on', deviceValues: [{ key: '2' }] }] }]
+        functions: [
+            { functionClass: 'battery-level', functionInstance: null, values: [{ deviceValues: [{ key: '65079' }] }] },
+            { functionClass: 'power', functionInstance: null, values: [{ name: 'on', deviceValues: [{ key: '2' }] }] }
+        ]
     }
 };
 
@@ -25,7 +28,7 @@ export class FakeCloud {
     readonly faultsOnce = new Map<Route, Fault>();
     readonly requests: { route: Route; body: string }[] = [];
     metaDevices: unknown = [DOOR];
-    attributes: Record<string, string> = { 2: '0' };
+    attributes: Record<string, string> = { 2: '0', 65079: '80' };
     available = true;
     password = 'secret';
     accessTokenSeconds = 3600;

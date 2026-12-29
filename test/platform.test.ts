@@ -35,7 +35,7 @@ class Homebridge {
     readonly api = new HomebridgeAPI();
     removed = 0;
 
-    constructor(cached: PlatformAccessory[] = [], password = 'secret') {
+    constructor(cached: PlatformAccessory[] = [], password = 'secret', settings: Record<string, unknown> = {}) {
         const write = (level: string) => (...parts: unknown[]) => void this.log.push([level, ...parts].join(' '));
         const log = { info: write('info'), warn: write('warn'), error: write('error'), debug: write('debug') } as unknown as Logging;
 
@@ -49,7 +49,7 @@ class Homebridge {
         });
 
         const platform = new HubspacePlatform(
-            log, { platform: 'Hubspace', username: 'me@example.com', password, pollInterval: 0.03 }, this.api
+            log, { platform: 'Hubspace', username: 'me@example.com', password, pollInterval: 0.03, ...settings }, this.api
         );
 
         for (const accessory of cached) {
@@ -61,12 +61,16 @@ class Homebridge {
         running.push(this);
     }
 
-    get power(): Characteristic {
+    get door(): PlatformAccessory {
         const [accessory] = this.accessories.values();
 
         assert.ok(accessory, 'no accessory is registered');
 
-        return accessory.getService(this.api.hap.Service.Switch)!.getCharacteristic(this.api.hap.Characteristic.On);
+        return accessory;
+    }
+
+    get power(): Characteristic {
+        return this.door.getService(this.api.hap.Service.Switch)!.getCharacteristic(this.api.hap.Characteristic.On);
     }
 
     /** Reads like the Home app does. */
@@ -177,6 +181,62 @@ test('keeps the accessory identity from version 2', async () => {
     await until(() => cloud.count('devices') > 0 && cloud.count('status') > 1, 'discovery has run');
     assert.equal(homebridge.accessories.size, 1);
     assert.equal(homebridge.removed, 0);
+});
+
+test('adds the battery to a door cached by version 2', async () => {
+    const homebridge = new Homebridge([cachedDoor()]);
+    const { Characteristic, Service } = homebridge.api.hap;
+    const battery = () => homebridge.door.getService(Service.Battery);
+
+    await until(() => battery()?.getCharacteristic(Characteristic.BatteryLevel).value === 80, 'the level is shown');
+    assert.equal(battery()?.getCharacteristic(Characteristic.StatusLowBattery).value, 0);
+    assert.equal(await homebridge.write(true), 'ok');
+
+    cloud.attributes[65079] = '19';
+    await until(() => battery()?.getCharacteristic(Characteristic.StatusLowBattery).value === 1, 'the warning is shown');
+    assert.equal(await battery()?.getCharacteristic(Characteristic.BatteryLevel).handleGetRequest(), 19);
+});
+
+test('keeps a door working when Hubspace does not report its battery', async () => {
+    cloud.attributes = { 2: '0' };
+
+    const homebridge = new Homebridge();
+
+    await until(() => homebridge.accessories.size === 1 && cloud.count('status') > 2, 'the door was polled');
+    assert.equal(homebridge.door.getService(homebridge.api.hap.Service.Battery), undefined);
+    assert.equal(await homebridge.write(true), 'ok');
+    assert.equal(await homebridge.read(), true);
+});
+
+test('replaces the switch of a door with a shade and back when the setting changes', async () => {
+    const first = new Homebridge([cachedDoor()], 'secret', { privacyGlass: 'shade' });
+    const { Characteristic, Service } = first.api.hap;
+    const shade = () => first.door.getService(Service.WindowCovering)!;
+
+    await until(() => Boolean(shade()), 'the shade is added');
+    assert.equal(first.door.getService(Service.Switch), undefined);
+    assert.equal(shade().getCharacteristic(Characteristic.PositionState).value, Characteristic.PositionState.STOPPED);
+
+    await shade().getCharacteristic(Characteristic.TargetPosition).handleSetRequest(100);
+    assert.equal(cloud.attributes[2], '1');
+    assert.equal(shade().getCharacteristic(Characteristic.CurrentPosition).value, 100);
+
+    await shade().getCharacteristic(Characteristic.TargetPosition).handleSetRequest(0);
+    assert.equal(cloud.attributes[2], '0');
+    assert.equal(shade().getCharacteristic(Characteristic.CurrentPosition).value, 0);
+
+    // The button on the door itself.
+    await delay(TIMING.writeSettle);
+    cloud.attributes[2] = '1';
+    await until(() => shade().getCharacteristic(Characteristic.CurrentPosition).value === 100, 'the glass is clear');
+    assert.equal(shade().getCharacteristic(Characteristic.TargetPosition).value, 100);
+    first.stop();
+
+    const second = new Homebridge([first.door]);
+
+    await until(() => Boolean(second.door.getService(Service.Switch)), 'the switch is back');
+    assert.equal(second.door.getService(Service.WindowCovering), undefined);
+    assert.equal(second.removed, 0);
 });
 
 test('removes an accessory only after it is missing from several device lists', async t => {
